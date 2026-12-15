@@ -376,15 +376,38 @@ def _pick_python_for_venv() -> str:
     return sys.executable
 
 
+def _ensure_venv_package_linux(py: str) -> None:
+    """Debian/Ubuntu/Mint: o módulo 'ensurepip' vem no pacote pythonX.Y-venv, ausente numa instalação
+    nova do sistema. Oferece instalá-lo via apt antes de criar o venv."""
+    if IS_WINDOWS or _has_module(py, "ensurepip"):
+        return
+    ver = _python_version_string(py) or "%d.%d.%d" % sys.version_info[:3]
+    pkg = f"python{'.'.join(ver.split('.')[:2])}-venv"
+    manual = f"sudo apt update && sudo apt install -y {pkg}"
+    if not _which("apt-get") or not _which("sudo") or not (_stdin_is_tty() or _assume_yes()):
+        raise RuntimeError(f"The system package '{pkg}' is missing. Install it and run CODYN again:\n  {manual}")
+    print(f"[CODYN] The system package '{pkg}' is required to create the Python environment.")
+    if not _prompt_yes_no("[CODYN] Install it now with apt (asks for your sudo password)?"):
+        raise RuntimeError(f"Setup cancelled. To install the package manually:\n  {manual}")
+    _run_interactive(["sudo", "apt-get", "update"])
+    _run_interactive(["sudo", "apt-get", "install", "-y", pkg])
+    if not _has_module(py, "ensurepip"):
+        raise RuntimeError(f"Could not install '{pkg}'. Try manually:\n  {manual}")
+
+
 def ensure_venv(env_name: str = "CODYN") -> dict:
     p = venv_paths(env_name)
     if IS_WINDOWS:
         ensure_vcredist_windows()  # as DLLs do Qt5 precisam do runtime Visual C++
         if os.path.isfile(p["python"]) and _python_version_string(p["python"]) != TARGET_VENV_PYTHON_WINDOWS:
             shutil.rmtree(p["venv_dir"], ignore_errors=True)   # venv com outra versão: refaz com a 3.10.11
+    elif os.path.isfile(p["python"]) and not _has_module(p["python"], "pip"):
+        shutil.rmtree(p["venv_dir"], ignore_errors=True)   # venv incompleto de uma tentativa que falhou
     if not os.path.isfile(p["python"]):
         os.makedirs(os.path.dirname(p["venv_dir"]), exist_ok=True)
-        res = _run([_pick_python_for_venv(), "-m", "venv", p["venv_dir"]])
+        py_for_venv = _pick_python_for_venv()
+        _ensure_venv_package_linux(py_for_venv)
+        res = _run([py_for_venv, "-m", "venv", p["venv_dir"]])
         if res.returncode != 0:
             raise RuntimeError(f"Failed to create venv (is 'python3-venv' installed?):\n{res.stdout}")
         _run([p["python"], "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
@@ -403,7 +426,8 @@ def _running_in_target_venv(env_name: str = "CODYN") -> bool:
             allowed = {os.path.normcase(os.path.abspath(paths["python"])),
                        os.path.normcase(os.path.abspath(paths["pythonw"]))}
             return os.path.normcase(os.path.abspath(sys.executable)) in allowed
-        return Path(sys.executable).resolve() == Path(paths["python"]).resolve()
+        # sys.prefix, e não sys.executable: o python do venv é um link para o do sistema.
+        return os.path.realpath(sys.prefix) == os.path.realpath(paths["venv_dir"])
     except Exception:
         return False
 
