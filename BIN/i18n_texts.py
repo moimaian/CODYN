@@ -359,8 +359,8 @@ TEXTS = {
     # --- Windows ---
     "req_intro_win": {"en": "Select what to install. Python packages go into the CODYN environment ({venv}); Perl, CUDA and the build tools use winget (Windows may ask for confirmation).",
                       "pt": "Selecione o que instalar. Pacotes Python vão para o ambiente do CODYN ({venv}); Perl, CUDA e as ferramentas de compilação usam o winget (o Windows pode pedir confirmação)."},
-    "req_hint_openbabel_win": {"en": "Converts ligands (pdbqt/pdb/mol2/sdf) to MOL2. pip wheel (openbabel-wheel).",
-                               "pt": "Converte ligantes (pdbqt/pdb/mol2/sdf) em MOL2. Wheel do pip (openbabel-wheel)."},
+    "req_hint_openbabel_win": {"en": "Converts ligands (pdbqt/pdb/mol2/sdf) to MOL2. pip wheel (openbabel).",
+                               "pt": "Converte ligantes (pdbqt/pdb/mol2/sdf) em MOL2. Wheel do pip (openbabel)."},
     "req_hint_perl_win": {"en": "Needed by sort_mol2_bonds.pl (CGenFF preparation). Strawberry Perl, installed with winget.",
                           "pt": "Necessário para o sort_mol2_bonds.pl (preparo do CGenFF). Strawberry Perl, instalado com o winget."},
     "req_hint_win_amber": {"en": "The AMBER/GAFF ligand method (AmberTools, acpype) has no Windows build: on Windows use CHARMM36 with CGenFF ligands.",

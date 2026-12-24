@@ -40,7 +40,7 @@ PINNED: Dict[str, str] = {
     "rdkit": "2023.9.6",
     "acpype": "2023.10.27",
     "python-docx": "1.1.2",    # relatório final (.docx)
-    "openbabel-wheel": "",     # sem fixação: depende da plataforma
+    "openbabel": "",           # sem fixação (>=3.2.0, na instalação): depende da plataforma
 }
 
 # Necessários para o programa abrir e rodar o pipeline (sem eles o instalador é oferecido).
@@ -638,7 +638,7 @@ if _HAVE_QT:
                 self._add_item(g, name, f"req_pkg_{name.lower()}", "pip", PINNED[name])
             g = self._add_group("req_grp_ligand")
             if IS_WINDOWS:
-                # Windows: Open Babel pelo pip (openbabel-wheel), Perl pelo winget (Strawberry Perl). O AmberTools
+                # Windows: Open Babel pelo pip (openbabel), Perl pelo winget (Strawberry Perl). O AmberTools
                 # (antechamber/acpype, método AMBER/GAFF) e o gmx_MMPBSA não existem para Windows.
                 self._add_item(g, "openbabel", "req_openbabel", "openbabel", hint_key="req_hint_openbabel_win")
                 self._add_item(g, "perl", "req_perl", "winget_perl", hint_key="req_hint_perl_win")
@@ -785,7 +785,7 @@ if _HAVE_QT:
                         ver = versions.get(key, "")
                         ok = self._pip(f"{key}=={ver}" if ver else key)
                     elif kind == "openbabel":
-                        ok = self._pip("openbabel-wheel") or (not IS_WINDOWS and self._apt(["openbabel"]))
+                        ok = self._pip("openbabel>=3.2.0") or (not IS_WINDOWS and self._apt(["openbabel"]))
                     elif kind == "winget_perl":
                         ok = self._install_perl_windows()
                     elif kind == "apt":

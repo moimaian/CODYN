@@ -49,7 +49,7 @@ The script, on the first run only:
 From then on, open CODYN with the shortcut and use **Help > Install requirements** for the rest. What is
 different on Windows:
 
-* **Open Babel** comes from the `openbabel-wheel` pip package and **Perl** (CGenFF preparation) from Strawberry
+* **Open Babel** comes from the official `openbabel` pip package (3.2 or newer) and **Perl** (CGenFF preparation) from Strawberry
   Perl, installed with `winget`.
 * **GROMACS** has no official Windows binary: the installer compiles it from source into `%USERPROFILE%\GROMACS`
   with CMake and the Visual Studio Build Tools (both installed with `winget` when missing; CUDA is used when the

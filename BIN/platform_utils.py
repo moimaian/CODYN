@@ -180,13 +180,13 @@ def find_in_venv(name: str, env_name: str = "CODYN") -> Optional[str]:
 
 
 def find_obabel() -> Optional[str]:
-    """O `obabel`: no PATH, no venv do CODYN (no Windows o pacote pip openbabel-wheel o traz dentro do
+    """O `obabel`: no PATH, no venv do CODYN (no Windows o pacote pip openbabel o traz dentro do
     pacote Python) e, no Windows, nas pastas de instalação do Open Babel."""
     found = shutil.which("obabel")
     if found:
         return found
     if IS_WINDOWS:
-        # openbabel-wheel: o obabel.exe verdadeiro fica dentro do pacote; Scripts\obabel.exe só inicia o Python
+        # pacote openbabel: o obabel.exe verdadeiro fica dentro do pacote; Scripts\obabel.exe só inicia o Python
         # para chamá-lo, o que custaria uma partida do Python por ligante.
         real = os.path.join(venv_dir(), "Lib", "site-packages", "openbabel", "bin", "obabel.exe")
         if os.path.isfile(real):

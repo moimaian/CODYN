@@ -89,8 +89,8 @@ def build_a(m, V):
          "(ambos instalados com `winget`, se ausentes; o CUDA é usado se o CUDA Toolkit existir). A compilação demora muito. Se você já tem um `gmx.exe`, defina a variável de ambiente `CODYN_GMX` com o caminho dele.",
          "**GROMACS has no official Windows binary**: the requirements window compiles it from source into `%USERPROFILE%\\GROMACS`, using CMake and the Visual Studio Build Tools "
          "(both installed with `winget` if missing; CUDA is used when the CUDA Toolkit is present). The build takes a long time. If you already have a `gmx.exe`, set the `CODYN_GMX` environment variable to its path."),
-        ("O **Open Babel** vem do pacote pip `openbabel-wheel` e o **Perl** (preparo do CGenFF) do Strawberry Perl, instalado com `winget`.",
-         "**Open Babel** comes from the `openbabel-wheel` pip package and **Perl** (CGenFF preparation) from Strawberry Perl, installed with `winget`."),
+        ("O **Open Babel** vem do pacote pip oficial `openbabel` (3.2 ou superior) e o **Perl** (preparo do CGenFF) do Strawberry Perl, instalado com `winget`.",
+         "**Open Babel** comes from the official `openbabel` pip package (3.2 or later) and **Perl** (CGenFF preparation) from Strawberry Perl, installed with `winget`."),
         ("O AmberTools não existe para Windows; por isso o método de ligantes **AMBER/GAFF** (antechamber, acpype) e a **ETAPA 6 (MM/GBSA, gmx_MMPBSA)** estão disponíveis **somente no Linux**. "
          "No Windows use o campo de força **CHARMM36 com ligantes CGenFF**; as ETAPAS 1 a 5, a aba RESULTADOS (gráficos) e o relatório final funcionam normalmente.",
          "AmberTools has no Windows build, so the **AMBER/GAFF** ligand method (antechamber, acpype) and **STEP 6 (MM/GBSA, gmx_MMPBSA)** are available on **Linux only**. "
