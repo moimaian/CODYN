@@ -136,7 +136,7 @@ class LogConsole(QTextEdit):
             elif line.startswith("#"):
                 esc = f"<span style='color:{PALETTE['accent']};font-weight:bold;'>{esc}</span>"
             else:
-                esc = f"<span>{esc}</span>" if esc else "&nbsp;"   # com tag, o Qt trata como HTML (senão &gt; apareceria literal)
+                esc = f"<span>{esc or '&nbsp;'}</span>"   # com tag, o Qt trata como HTML (senão &gt; apareceria literal)
             self.append(esc)
         self.moveCursor(QTextCursor.End)
         self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())

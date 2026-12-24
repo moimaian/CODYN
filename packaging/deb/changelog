@@ -1,3 +1,18 @@
+codyn (2.2.1-1) unstable; urgency=low
+
+  * CODYN passa a rodar sempre no ambiente ~/.venv/CODYN, mesmo herdando
+    CODYN_VENV_ACTIVE de outro processo (pacotes apareciam como não instalados).
+  * Um só atalho "CODYN" no menu quando instalado pelo .deb.
+  * GROMACS no Linux: usa um GCC aceito pelo CUDA instalado.
+  * GROMACS no Windows: ignora o CMake do Strawberry, usa o gerador do Visual
+    Studio com o CUDA e o cl.exe, e a FFT fftpack.
+  * GROMACS 2026.4 com CUDA 13 (e, por padrão, no Windows).
+  * AmberTools: instala o Miniforge quando não há conda.
+  * Instalador de requisitos: log completo, erros repetidos no fim e sem
+    "&nbsp;" nas linhas vazias.
+
+ -- Moisés Maia <moimaian@gmail.com>  Thu, 24 Dec 2026 01:30:00 -0300
+
 codyn (2.2.0-1) unstable; urgency=low
 
   * Aba RESULTS reorganizada: "Seleção" e "Opções do gráfico" lado a lado

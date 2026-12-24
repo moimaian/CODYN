@@ -12,7 +12,7 @@ launch follows the system language).
 **Debian/Ubuntu/Mint package** (`packaging/dist/codyn_<version>_all.deb`):
 
 ```bash
-sudo apt install ./packaging/dist/codyn_2.2.0-1_all.deb
+sudo apt install ./packaging/dist/codyn_2.2.1-1_all.deb
 ```
 
 **From source:**

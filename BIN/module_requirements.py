@@ -10,10 +10,14 @@ ligantes, simulação) e instala o que o usuário marcar: pip no venv, apt/pkexe
 sistema, compilação do GROMACS, gmx_MMPBSA, AmberTools (conda) e o atalho do menu.
 """
 
+import hashlib
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 from pathlib import Path
@@ -24,6 +28,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from BIN import platform_utils as pu  # noqa: E402  (só biblioteca padrão: seguro antes do venv)
+from BIN import gromacs_build as gb  # noqa: E402
 
 IS_WINDOWS = pu.IS_WINDOWS
 
@@ -47,8 +52,18 @@ PINNED: Dict[str, str] = {
 REQUIRED_PY = [("PyQt5", "PyQt5"), ("numpy", "numpy"), ("pandas", "pandas"),
                ("matplotlib", "matplotlib"), ("psutil", "psutil"), ("networkx", "networkx")]
 
-GROMACS_VERSION = "2024.5"
 MIN_PYTHON = (3, 10)
+
+# Atalho de menu instalado pelo pacote .deb e a marca do atalho criado pelo próprio CODYN.
+SYSTEM_DESKTOP = "/usr/share/applications/codyn.desktop"
+_USER_DESKTOP_MARK = "Comment=Automated protein-ligand molecular dynamics (GROMACS)"
+
+# Miniforge (conda-forge) instalado em ~/miniforge3 quando não há conda; versão e SHA-256 fixos.
+MINIFORGE_VERSION = "26.11.0-0"
+MINIFORGE_SHA256 = {
+    "x86_64": "40056e9f80834988db372dd68fe3c62d1dde98ea1d83d47c68e3850e64d188d7",
+    "aarch64": "52ee785a0d93d7ad9d917bb02acba83e4ffa86d5ea8d39e1fca34a0f88493648",
+}
 
 # --- Windows ---
 # Python exato do venv: 3.10.11 é a última 3.10 que o python.org distribui com instalador binário.
@@ -443,6 +458,8 @@ def bootstrap_pyqt5(interactive: bool = True, reexec: bool = True, env_name: str
     """Garante venv + PyQt5 e (opcionalmente) reexecuta o programa dentro do venv.
 
     Retorna True se o PyQt5 está disponível no interpretador ATUAL (ou se houve reexecução)."""
+    if _running_in_target_venv(env_name):
+        os.environ.pop("CODYN_REEXEC_DEPTH", None)  # reexecução deu certo: processos filhos começam do zero
     if os.environ.get("CODYN_VENV_ACTIVE") == "1" and _running_in_target_venv(env_name):
         return True
     if IS_WINDOWS and _running_in_target_venv(env_name) and _has_module(sys.executable, "PyQt5.QtWidgets"):
@@ -488,6 +505,15 @@ def bootstrap_pyqt5(interactive: bool = True, reexec: bool = True, env_name: str
         env = os.environ.copy()
         env["CODYN_VENV_ACTIVE"] = "1"
         env["PYTHONNOUSERSITE"] = "1"
+        # Trava contra laço sem fim (Linux e Windows): se duas reexecuções seguidas não entraram no venv
+        # (ex.: pyvenv.cfg ausente), ele está quebrado. Permite uma herdada de outro processo.
+        depth = os.environ.get("CODYN_REEXEC_DEPTH", "0")
+        depth = int(depth) if depth.isdigit() else 0
+        if depth >= 2:
+            print(f"[CODYN] The environment at {p['venv_dir']} is broken. Delete this folder and run CODYN again.",
+                  file=sys.stderr)
+            return False
+        env["CODYN_REEXEC_DEPTH"] = str(depth + 1)
         if IS_WINDOWS:
             # O Windows não tem exec(): os.execve criaria um processo novo e encerraria este logo em
             # seguida, soltando o terminal. Executa o filho e espera o resultado (pythonw sem terminal).
@@ -632,6 +658,8 @@ if _HAVE_QT:
             lay.addWidget(note)
 
         def _build_groups(self):
+            gmx_version = gb.default_version(gb.cuda_version(pu.nvcc_path()), IS_WINDOWS)
+            self._gmx_default = gmx_version
             g = self._add_group("req_grp_python")
             self._add_item(g, "venv", "req_venv", "venv")
             for name in ("PyQt5", "numpy", "pandas", "matplotlib", "scipy", "psutil", "networkx", "MDAnalysis", "rdkit", "python-docx"):
@@ -645,7 +673,7 @@ if _HAVE_QT:
                 self._add_note(g, "req_hint_win_amber")
                 g = self._add_group("req_grp_sim")
                 self._add_item(g, "cuda", "req_cuda", "cuda", hint_key="req_hint_cuda_win")
-                self._add_item(g, "gromacs", "req_gromacs", "gromacs", GROMACS_VERSION, hint_key="req_hint_gromacs_win")
+                self._add_item(g, "gromacs", "req_gromacs", "gromacs", gmx_version, hint_key="req_hint_gromacs_win")
                 self._add_note(g, "req_hint_win_mmpbsa")
             else:
                 self._add_item(g, "openbabel", "req_openbabel", "openbabel", hint_key="req_hint_openbabel")
@@ -654,7 +682,7 @@ if _HAVE_QT:
                 self._add_item(g, "ambertools", "req_ambertools", "ambertools", hint_key="req_hint_ambertools")
                 g = self._add_group("req_grp_sim")
                 self._add_item(g, "cuda", "req_cuda", "cuda", hint_key="req_hint_cuda")
-                self._add_item(g, "gromacs", "req_gromacs", "gromacs", GROMACS_VERSION, hint_key="req_hint_gromacs")
+                self._add_item(g, "gromacs", "req_gromacs", "gromacs", gmx_version, hint_key="req_hint_gromacs")
                 self._add_item(g, "mpi", "req_mpi", "apt", hint_key="req_hint_mpi")
                 self._add_item(g, "gmxmmpbsa", "req_gmxmmpbsa", "gmxmmpbsa", hint_key="req_hint_gmxmmpbsa")
             g = self._add_group("req_grp_launcher")
@@ -692,6 +720,8 @@ if _HAVE_QT:
                 if IS_WINDOWS:
                     lnk = [x for x in windows_shortcut_paths() if os.path.isfile(x)]
                     return lnk[0] if lnk else ""
+                if packaged_install(self.app_dir):
+                    return SYSTEM_DESKTOP
                 f = Path.home() / ".local" / "share" / "applications" / "CODYN.desktop"
                 return str(f) if f.exists() else ""
             return ""
@@ -745,13 +775,18 @@ if _HAVE_QT:
         def _emit(self, msg: str):
             self.log_signal.emit(msg)
 
-        def _cmd(self, cmd: List[str], cwd: Optional[str] = None) -> bool:
+        def _cmd(self, cmd: List[str], cwd: Optional[str] = None, env: Optional[dict] = None) -> bool:
             self._emit("$ " + " ".join(cmd))
             try:
-                rc, _ = tools.run_cmd(cmd, cwd=cwd, log=self._emit, log_every=0.2)
+                rc, out = tools.run_cmd(cmd, cwd=cwd, env=env, log=self._emit)
             except Exception as e:
                 self._emit(f"ERROR: {e}")
                 return False
+            if rc != 0:
+                errors = [ln for ln in out.splitlines() if re.search(r"\berror\b|CMake Error|fatal", ln, re.I)]
+                self._emit(f"\n--- command failed (exit code {rc}); error lines: ---")
+                for line in (errors or out.splitlines())[-15:]:
+                    self._emit(line)
             return rc == 0
 
         def _privileged(self, cmd: List[str]) -> bool:
@@ -793,7 +828,7 @@ if _HAVE_QT:
                     elif kind == "cuda":
                         ok = self._install_cuda()
                     elif kind == "gromacs":
-                        ok = self._install_gromacs(versions.get("gromacs") or GROMACS_VERSION)
+                        ok = self._install_gromacs(versions.get("gromacs", ""))
                     elif kind == "ambertools":
                         ok = self._install_ambertools()
                     elif kind == "gmxmmpbsa":
@@ -848,9 +883,40 @@ if _HAVE_QT:
                 return True
             conda = shutil.which("mamba") or shutil.which("conda") or tools.find_executable("conda", search_conda=True)
             if not conda:
+                conda = self._install_miniforge()
+            if not conda:
                 self._emit(self.tr_.t("req_no_conda"))
                 return False
-            return self._cmd([conda, "create", "-y", "-n", "AmberTools", "-c", "conda-forge", "ambertools"])
+            return self._cmd([conda, "create", "-y", "-n", "AmberTools", "--override-channels", "-c", "conda-forge",
+                              "ambertools"])
+
+        def _install_miniforge(self) -> Optional[str]:
+            """Instala o Miniforge em ~/miniforge3 (sem administrador, sem mexer no ~/.bashrc)."""
+            arch = platform.machine()
+            target = os.path.join(str(Path.home()), "miniforge3")
+            conda = os.path.join(target, "bin", "conda")
+            if os.path.isfile(conda):
+                return conda
+            if arch not in MINIFORGE_SHA256:
+                return None
+            if os.path.exists(target):
+                self._emit(f"{target} exists but has no conda; rename or delete this folder and try again.")
+                return None
+            name = f"Miniforge3-{MINIFORGE_VERSION}-Linux-{arch}.sh"
+            url = f"https://github.com/conda-forge/miniforge/releases/download/{MINIFORGE_VERSION}/{name}"
+            with tempfile.TemporaryDirectory(prefix="codyn_miniforge_") as folder:
+                installer = os.path.join(folder, name)
+                self._emit("conda not found: installing Miniforge...")
+                if not _download_file(url, installer, log=self._emit):
+                    return None
+                with open(installer, "rb") as handle:
+                    digest = hashlib.sha256(handle.read()).hexdigest()
+                if digest != MINIFORGE_SHA256[arch]:
+                    self._emit("The downloaded Miniforge installer failed the SHA-256 check; not executed.")
+                    return None
+                if not self._cmd(["bash", installer, "-b", "-p", target]):
+                    return None
+            return conda if os.path.isfile(conda) else None
 
         def _install_gmxmmpbsa(self) -> bool:
             py = self.paths["python"]
@@ -873,53 +939,58 @@ if _HAVE_QT:
             return True
 
         # ---- GROMACS no Windows: compilado do código-fonte com CMake + Visual Studio Build Tools ----
-        def _find_cmake_windows(self) -> Optional[str]:
-            found = shutil.which("cmake")
-            if found:
-                return found
-            for base in pu.program_dirs():
-                candidate = os.path.join(base, "CMake", "bin", "cmake.exe")
-                if os.path.isfile(candidate):
-                    return candidate
-            return None
+        def _gromacs_version(self, requested: str, nvcc: Optional[str]) -> str:
+            """Versão a compilar; o CUDA pode ter sido instalado depois de a janela ter sido aberta."""
+            cuda = gb.cuda_version(nvcc)
+            if not requested or requested == self._gmx_default:
+                requested = gb.default_version(cuda, IS_WINDOWS)
+            version, note = gb.resolve_version(requested, cuda)
+            if note:
+                self._emit("NOTE: " + note)
+            return version
 
-        def _has_msvc_windows(self) -> bool:
-            """True se há o Visual Studio (ou Build Tools) com o compilador C++ (vswhere, da Microsoft)."""
-            vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                                   "Microsoft Visual Studio", "Installer", "vswhere.exe")
-            if not os.path.isfile(vswhere):
-                return False
-            res = _run([vswhere, "-latest", "-products", "*", "-requires",
-                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"])
-            return res.returncode == 0 and bool(res.stdout.strip())
+        def _download_gromacs(self, ver: str, work: str) -> Optional[str]:
+            """Baixa o código-fonte (arquivo .part até terminar, para um download cortado não ficar)."""
+            tarball = os.path.join(work, f"gromacs-{ver}.tar.gz")
+            if not os.path.exists(tarball):
+                self._emit(f"Downloading GROMACS {ver} source...")
+                if not _download_file(f"https://ftp.gromacs.org/gromacs/gromacs-{ver}.tar.gz", tarball + ".part",
+                                      log=self._emit):
+                    return None
+                os.replace(tarball + ".part", tarball)
+            return tarball
 
-        def _install_gromacs_windows(self, ver: str) -> bool:
+        def _install_gromacs_windows(self, requested: str) -> bool:
             import tarfile
             if tools.find_gmx(refresh=True):
                 self._emit("GROMACS already present.")
                 return True
-            cmake = self._find_cmake_windows()
+            msvc = gb.msvc_info()
+            if not msvc:
+                self._emit("Installing Visual Studio Build Tools (C++ compiler, several GB; this takes a while)...")
+                override = ("--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended")
+                self._winget(VS_BUILDTOOLS_WINGET_ID, ["--override", override])
+                msvc = gb.msvc_info()
+                if not msvc:
+                    self._emit("The C++ compiler is not available. Install 'Visual Studio 2022 Build Tools' with the "
+                               "'Desktop development with C++' workload and try again.")
+                    return False
+            nvcc = pu.nvcc_path()
+            ver = self._gromacs_version(requested, nvcc)
+            cmake = gb.find_cmake_windows(gb.CMAKE_MIN_LATEST, msvc["path"])
             if not cmake:
                 if not self._winget(CMAKE_WINGET_ID):
                     return False
-                cmake = self._find_cmake_windows()
+                cmake = gb.find_cmake_windows(gb.CMAKE_MIN_LATEST, msvc["path"])
                 if not cmake:
-                    self._emit("CMake was installed, but this session does not see it yet; restart CODYN and install GROMACS again.")
-                    return False
-            if not self._has_msvc_windows():
-                self._emit("Installing Visual Studio Build Tools (C++ compiler, several GB; this takes a while)...")
-                override = ("--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended")
-                if not self._winget(VS_BUILDTOOLS_WINGET_ID, ["--override", override]) or not self._has_msvc_windows():
-                    self._emit("The C++ compiler is not available. Install 'Visual Studio Build Tools' with the "
-                               "'Desktop development with C++' workload and try again.")
+                    self._emit("CMake 3.28 or newer was not found. Update it (winget upgrade --id Kitware.CMake -e), "
+                               "restart CODYN and install GROMACS again.")
                     return False
             work = os.path.join(str(Path.home()), "gromacs_build")
             os.makedirs(work, exist_ok=True)
-            tarball = os.path.join(work, f"gromacs-{ver}.tar.gz")
-            if not os.path.exists(tarball):
-                self._emit(f"Downloading GROMACS {ver} source...")
-                if not _download_file(f"https://ftp.gromacs.org/gromacs/gromacs-{ver}.tar.gz", tarball, log=self._emit):
-                    return False
+            tarball = self._download_gromacs(ver, work)
+            if not tarball:
+                return False
             src = os.path.join(work, f"gromacs-{ver}")
             if not os.path.isdir(src):
                 self._emit("Extracting the source...")
@@ -927,29 +998,24 @@ if _HAVE_QT:
                     tf.extractall(work)
             build = os.path.join(src, "build")
             prefix = pu.gromacs_install_dir()
-            os.makedirs(build, exist_ok=True)
-            nvcc = pu.nvcc_path()
-            base_opts = ["-A", "x64", f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DREGRESSIONTEST_DOWNLOAD=OFF",
-                         "-DGMX_THREAD_MPI=ON", "-DGMX_OPENMP=ON", "-DBUILD_TESTING=OFF", "-DGMXAPI=OFF",
-                         "-DGMX_INSTALL_NBLIB_API=OFF"]
-            attempts = []
-            if nvcc:
-                attempts.append(("CUDA", base_opts + ["-DGMX_BUILD_OWN_FFTW=ON", "-DGMX_GPU=CUDA"]))
-            attempts.append(("CPU only", base_opts + ["-DGMX_BUILD_OWN_FFTW=ON", "-DGMX_GPU=OFF"]))
-            attempts.append(("CPU only, built-in FFT", base_opts + ["-DGMX_FFT_LIBRARY=fftpack", "-DGMX_GPU=OFF"]))
+            env = {"PATH": gb.clean_path(os.environ.get("PATH", ""))}
+            attempts = [("CUDA", nvcc), ("CPU only", None)] if nvcc else [("CPU only", None)]
             configured = False
-            for label, opts in attempts:
-                self._emit(f"Configuring ({label})...")
-                if os.path.isfile(os.path.join(build, "CMakeCache.txt")):
-                    os.remove(os.path.join(build, "CMakeCache.txt"))
-                if self._cmd([cmake, "-S", src, "-B", build] + opts):
+            for label, compiler in attempts:
+                self._emit(f"Configuring GROMACS {ver} ({label}, {msvc['generator']})...")
+                shutil.rmtree(build, ignore_errors=True)   # um cache antigo prende o gerador e o compilador
+                opts = gb.windows_cmake_options(ver, msvc, prefix, compiler)
+                if self._cmd([cmake, "-S", src, "-B", build] + opts, env=env):
                     configured = True
                     break
-                self._emit(f"Configuration '{label}' failed; trying the next option...")
+                if compiler:
+                    self._emit("WARNING: the CUDA configuration failed (see the errors above). Trying a CPU-only "
+                               "build, which will NOT use the GPU.")
             if not configured:
                 return False
             self._emit("Building GROMACS (this takes a long time)...")
-            if not self._cmd([cmake, "--build", build, "--config", "Release", "--target", "install", "--", "/m"]):
+            if not self._cmd([cmake, "--build", build, "--config", "Release", "--target", "install", "--", "/m"],
+                             env=env):
                 return False
             gmx = tools.find_gmx(refresh=True)
             if not gmx:
@@ -958,30 +1024,56 @@ if _HAVE_QT:
             self._emit(f"GROMACS installed at {prefix}")
             return True
 
-        def _install_gromacs(self, ver: str) -> bool:
+        def _linux_cmake(self, ver: str) -> Optional[str]:
+            """cmake do sistema; se for antigo para o GROMACS 2026, um mais novo via pip no venv."""
+            cmake = shutil.which("cmake")
+            if gb.version_tuple(ver) < (2026,) or gb.cmake_version(cmake) >= gb.CMAKE_MIN_LATEST:
+                return cmake
+            if not self._pip("cmake>=3.28"):
+                return None
+            return os.path.join(os.path.dirname(self.paths["python"]), "cmake")
+
+        def _linux_compiler_options(self, nvcc: str) -> Optional[List[str]]:
+            """[] se o GCC padrão serve para esse CUDA; senão instala o GCC compatível e o aponta."""
+            cuda = gb.cuda_version(nvcc)
+            limit = gb.max_gcc_for_cuda(cuda) if cuda else None
+            current = gb.gcc_major()
+            if not limit or not current or current <= limit:
+                return []
+            self._emit(f"CUDA {cuda[0]}.{cuda[1]} does not accept GCC {current}: using GCC {limit}.")
+            gcc, gxx = f"/usr/bin/gcc-{limit}", f"/usr/bin/g++-{limit}"
+            if not (os.path.isfile(gcc) and os.path.isfile(gxx)) and not self._apt([f"gcc-{limit}", f"g++-{limit}"]):
+                return None
+            return [f"-DCMAKE_C_COMPILER={gcc}", f"-DCMAKE_CXX_COMPILER={gxx}",
+                    f"-DCMAKE_CUDA_HOST_COMPILER={gxx}", f"-DCUDA_HOST_COMPILER={gxx}"]
+
+        def _install_gromacs(self, requested: str) -> bool:
             if IS_WINDOWS:
-                return self._install_gromacs_windows(ver)
+                return self._install_gromacs_windows(requested)
             deps = ["build-essential", "git", "wget", "cmake", "libfftw3-dev", "libopenmpi-dev", "openmpi-bin", "libgsl-dev"]
             if not self._apt(deps):
                 return False
-            nvcc = shutil.which("nvcc") or ("/usr/local/cuda/bin/nvcc" if os.path.exists("/usr/local/cuda/bin/nvcc") else None)
+            nvcc = pu.nvcc_path()
+            ver = self._gromacs_version(requested, nvcc)
+            compiler_opts = self._linux_compiler_options(nvcc) if nvcc else []
+            cmake = self._linux_cmake(ver)
+            if compiler_opts is None or not cmake:
+                return False
             work = os.path.join(str(Path.home()), "gromacs_build")
             os.makedirs(work, exist_ok=True)
-            tarball = os.path.join(work, f"gromacs-{ver}.tar.gz")
-            if not os.path.exists(tarball):
-                self._emit(f"Downloading GROMACS {ver} source...")
-                urllib.request.urlretrieve(f"https://ftp.gromacs.org/gromacs/gromacs-{ver}.tar.gz", tarball)
-            if not self._cmd(["tar", "-xzf", tarball, "-C", work]):
+            tarball = self._download_gromacs(ver, work)
+            if not tarball or not self._cmd(["tar", "-xzf", tarball, "-C", work]):
                 return False
             build = os.path.join(work, f"gromacs-{ver}", "build")
+            shutil.rmtree(build, ignore_errors=True)   # um cache antigo prende o compilador que falhou
             os.makedirs(build, exist_ok=True)
             opts = ["-DGMX_BUILD_OWN_FFTW=ON", "-DREGRESSIONTEST_DOWNLOAD=OFF", "-DGMX_THREAD_MPI=ON",
                     "-DGMX_OPENMP=ON", "-DGMX_USE_RDTSCP=ON",
                     "-DGMX_GPU=CUDA" if nvcc else "-DGMX_GPU=OFF"]
             if nvcc:
-                opts.append(f"-DCMAKE_CUDA_COMPILER={nvcc}")
-            self._emit(f"Configuring ({'CUDA' if nvcc else 'CPU only'})...")
-            if not self._cmd(["cmake", ".."] + opts, cwd=build):
+                opts += [f"-DCMAKE_CUDA_COMPILER={nvcc}"] + compiler_opts
+            self._emit(f"Configuring GROMACS {ver} ({'CUDA' if nvcc else 'CPU only'})...")
+            if not self._cmd([cmake, ".."] + opts, cwd=build):
                 return False
             self._emit("Building GROMACS (this takes a while)...")
             if not self._cmd(["make", f"-j{os.cpu_count() or 4}"], cwd=build):
@@ -1007,6 +1099,12 @@ if _HAVE_QT:
             event.accept()
 
 
+def packaged_install(app_dir: Path) -> bool:
+    """True se este é o CODYN do pacote .deb (~/CODYN), que já traz o seu próprio atalho no menu."""
+    return (not IS_WINDOWS and os.path.isfile(SYSTEM_DESKTOP)
+            and Path(app_dir).resolve() == (Path.home() / "CODYN").resolve())
+
+
 def create_desktop_launcher(icon: Optional[str] = None) -> tuple:
     """Cria/atualiza o atalho do programa: Linux, ~/.local/share/applications/CODYN.desktop; Windows, os
     atalhos CODYN.lnk na Área de Trabalho e no Menu Iniciar (apontando para o venv do usuário)."""
@@ -1021,6 +1119,13 @@ def create_desktop_launcher(icon: Optional[str] = None) -> tuple:
         d = Path.home() / ".local" / "share" / "applications"
         d.mkdir(parents=True, exist_ok=True)
         f = d / "CODYN.desktop"
+        if packaged_install(app_dir):
+            # O atalho do pacote basta: remove o duplicado que versões anteriores criavam.
+            if f.is_file() and _USER_DESKTOP_MARK in f.read_text(encoding="utf-8", errors="ignore"):
+                f.unlink()
+                if shutil.which("update-desktop-database"):
+                    subprocess.run(["update-desktop-database", str(d)], capture_output=True)
+            return True, f"Menu shortcut provided by the installed package: {SYSTEM_DESKTOP}"
         exec_cmd = f"bash -i -c \"env PYTHONNOUSERSITE=1 '{p['python']}' '{app_dir / 'CODYN.py'}'\""
         content = (
             "[Desktop Entry]\n"

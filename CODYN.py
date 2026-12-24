@@ -27,8 +27,8 @@ if _IS_WINDOWS:
 
 def _bootstrap_codyn_venv():
     """Garante ~/.venv/CODYN + PyQt5 e reexecuta o programa dentro do venv (ver BIN/module_requirements.py)."""
-    if os.environ.get("CODYN_VENV_ACTIVE") == "1":
-        return
+    # Sem atalho por CODYN_VENV_ACTIVE aqui: a variável pode ter sido herdada de outro processo, fora do
+    # venv. Quem confere variável E interpretador é o bootstrap_pyqt5.
     from BIN.module_requirements import bootstrap_pyqt5
     if not bootstrap_pyqt5(interactive=True, reexec=True, env_name="CODYN"):
         sys.exit(1)
